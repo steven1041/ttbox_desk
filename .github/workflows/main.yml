@@ -44,6 +44,29 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
+      # 签名 secret 诊断：只输出长度/格式判断，绝不输出密钥内容。
+      # 结论通过 ::error:: / ::notice:: 写成 annotation，无需登录就能看到
+      - name: Diagnose signing secrets
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PW: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: |
+          echo "key length: ${#KEY}, password length: ${#PW}"
+          if [ -z "$KEY" ]; then
+            echo "::error::secret TAURI_SIGNING_PRIVATE_KEY is EMPTY - missing or misspelled (must be a Repository secret, not Environment)"
+            exit 1
+          fi
+          if ! echo "$KEY" | base64 -d > /dev/null 2>&1; then
+            echo "::error::secret TAURI_SIGNING_PRIVATE_KEY is not valid base64 (length ${#KEY})"
+            exit 1
+          fi
+          if [ -z "$PW" ]; then
+            echo "::error::secret TAURI_KEY_PASSWORD is EMPTY - missing or misspelled"
+            exit 1
+          fi
+          echo "::notice::signing secrets look fine (key ${#KEY} chars, password set)"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
