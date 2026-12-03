@@ -1,0 +1,67 @@
+name: 'rewrite-latest-json'
+
+# tauri-action 生成的 latest.json 里安装包 url 直指 github.com，国内不翻墙的用户会卡在下载。
+# 本 workflow 从 Release 下载 latest.json，把 url 改成走 gh-proxy 镜像后重新上传。
+# - publish workflow 完成后自动运行
+# - 也可手动触发（可指定 tag），失败时单独重跑只需几秒
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag（如 ttbox-v1.2.0）。留空则读取 tauri.conf.json 的版本号'
+        required: false
+        default: ''
+  workflow_run:
+    workflows: ['publish']
+    types: [completed]
+
+jobs:
+  rewrite:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Rewrite updater download URLs to GitHub proxy mirror
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROXY_PREFIX: https://hk.gh-proxy.org/
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="ttbox-v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          fi
+          echo "target tag: $TAG"
+
+          rm -rf tmp && mkdir -p tmp
+          if ! gh release download "$TAG" -p latest.json -D tmp --clobber; then
+            echo "::error::gh release download failed for $TAG. Releases visible: $(gh release list --limit 10 | tr '\n' '|')"
+            exit 1
+          fi
+
+          node -e "
+            const fs = require('fs');
+            const f = process.argv[1], p = process.argv[2];
+            const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+            for (const k of Object.keys(j.platforms || {})) {
+              const u = j.platforms[k].url || '';
+              if (u.startsWith('https://github.com/')) j.platforms[k].url = p + u;
+            }
+            fs.writeFileSync(f, JSON.stringify(j, null, 2));
+          " tmp/latest.json "$PROXY_PREFIX"
+
+          if ! gh release upload "$TAG" tmp/latest.json --clobber; then
+            echo "::error::gh release upload failed for $TAG"
+            exit 1
+          fi
+          echo "::notice::latest.json rewritten for $TAG: $(tr -d '\n' < tmp/latest.json | sed 's/  */ /g' | head -c 400)"
