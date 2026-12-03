@@ -67,6 +67,24 @@ jobs:
           fi
           echo "::notice::signing secrets look fine (key ${#KEY} chars, password set)"
 
+      # 临时探针：把 tauri build 启动阶段的真实输出带回 annotation（用不存在的 target 让它在编译前退出）
+      - name: Probe tauri build startup
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: |
+          set +e
+          pnpm tauri build --target x86_64-pc-windows-gnu > probe.log 2>&1
+          echo "exit=$?" >> probe.log
+          set -e
+          echo "pnpm $(pnpm --version) node $(node --version)"
+          node -e "console.log('api', require('@tauri-apps/api/package.json').version)" 2>&1
+          node -e "console.log('cli', require('@tauri-apps/cli/package.json').version)" 2>&1
+          MSG=$(tr -d '\r' < probe.log | sed 's/%/%25/g' | sed 's/::/%3A%3A/g' | awk '{printf "%s%%0A", $0}' | head -c 3500)
+          echo "::notice::PROBE%n${MSG}"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
