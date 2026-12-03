@@ -57,3 +57,29 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      # tauri-action 生成的 latest.json 里，安装包 url 直指 github.com，
+      # 国内不翻墙的用户会卡在下载这一步。这里把 url 改成走 gh-proxy 镜像
+      # （与 tauri.conf.json 里 endpoints 用的是同一个镜像），再覆盖上传到 release。
+      - name: Rewrite updater download URLs to GitHub proxy mirror
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROXY_PREFIX: https://hk.gh-proxy.org/
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          FILE="src-tauri/target/release/bundle/nsis/latest.json"
+          test -f "$FILE" || { echo "latest.json not found at $FILE"; exit 1; }
+          node -e "
+            const fs = require('fs');
+            const f = process.argv[1], p = process.argv[2];
+            const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+            for (const k of Object.keys(j.platforms || {})) {
+              const u = j.platforms[k].url || '';
+              if (u.startsWith('https://github.com/')) j.platforms[k].url = p + u;
+            }
+            fs.writeFileSync(f, JSON.stringify(j, null, 2));
+            console.log('rewritten platforms:', JSON.stringify(j.platforms, null, 2));
+          " "$FILE" "$PROXY_PREFIX"
+          gh release upload "ttbox-v${VERSION}" "$FILE" --clobber

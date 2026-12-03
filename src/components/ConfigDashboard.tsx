@@ -16,9 +16,11 @@ import {
   Upload,
   Search,
   Crown,
+  Gift,
 } from "lucide-react";
 import { useFileSystem } from "../hooks/useFileSystem";
 import Toast from "./Toast";
+import QQRewardPanel from "./QQRewardPanel";
 import { User } from "../types/auth";
 
 interface ConfigDashboardProps {
@@ -65,13 +67,16 @@ const ConfigDashboard: React.FC<ConfigDashboardProps> = ({ user }) => {
     isFileReadonly,
   } = useFileSystem();
 
+  const [activeMenu, setActiveMenu] = useState("自动挂机设置");
+
   const menuItems = [
-    { icon: Settings2, label: "自动挂机设置", active: true },
-    { icon: BookOpen, label: "指南与攻略", active: false },
-    { icon: Gavel, label: "道具拍卖", active: false },
-    { icon: MessageSquare, label: "社区论坛", active: false },
-    { icon: Megaphone, label: "游戏公告", active: false },
-    { icon: Settings, label: "应用设置", active: false },
+    { icon: Settings2, label: "自动挂机设置" },
+    { icon: Gift, label: "每日自动领钻石" },
+    { icon: BookOpen, label: "指南与攻略" },
+    { icon: Gavel, label: "道具拍卖" },
+    { icon: MessageSquare, label: "社区论坛" },
+    { icon: Megaphone, label: "游戏公告" },
+    { icon: Settings, label: "应用设置" },
   ];
 
   const flightPaths = [
@@ -1267,12 +1272,15 @@ const ConfigDashboard: React.FC<ConfigDashboardProps> = ({ user }) => {
               <li key={`menu-${item.label}`}>
                 <a
                   className={`flex items-center gap-4 p-3 rounded-md transition-colors duration-200 ${
-                    item.active
+                    activeMenu === item.label
                       ? "bg-primary/20 text-primary border-l-4 border-primary"
                       : "text-text-dark-secondary hover:bg-primary hover:text-black"
                   }`}
                   href="#"
-                  onClick={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setActiveMenu(item.label);
+                  }}
                 >
                   <item.icon size={20} />
                   <span className="font-semibold">{item.label}</span>
@@ -1286,6 +1294,10 @@ const ConfigDashboard: React.FC<ConfigDashboardProps> = ({ user }) => {
       {/* Main Content */}
       <main className="flex-grow">
         <div className="p-6 space-y-8 h-full">
+          {activeMenu === "每日自动领钻石" ? (
+            <QQRewardPanel showToast={showToast} user={user} />
+          ) : (
+          <>
           {/* Configuration Management Section */}
           <section>
             <h2 className="text-2xl font-display text-primary mb-4">
@@ -1674,6 +1686,8 @@ const ConfigDashboard: React.FC<ConfigDashboardProps> = ({ user }) => {
               </ul>
             </div>
           </section>
+          </>
+          )}
         </div>
       </main>
       

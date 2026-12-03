@@ -1,5 +1,8 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod qq_claim;
+
 use encoding_rs::GBK;
+use tauri::Manager;
 use std::fs;
 use std::path::Path;
 use tauri_plugin_updater::UpdaterExt;
@@ -397,6 +400,57 @@ struct DirEntry {
     is_dir: bool,
 }
 
+/// 系统托盘：显示窗口 / 退出
+#[cfg(desktop)]
+fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show = MenuItem::with_id(app, "ttbox-show", "显示窗口", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "ttbox-quit", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+
+    TrayIconBuilder::with_id("ttbox-tray")
+        .tooltip("说话岛助手")
+        .icon(
+            app.default_window_icon()
+                .ok_or("缺少应用图标")?
+                .clone(),
+        )
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "ttbox-show" => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+            "ttbox-quit" => {
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -405,8 +459,36 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build());
+            let _ = app.handle().plugin(tauri_plugin_updater::Builder::new().build());
+            #[cfg(desktop)]
+            let _ = app.handle().plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ));
+            let _ = app.handle().plugin(tauri_plugin_notification::init());
+            {
+                let ls = qq_claim::login::LoginState::default();
+                if let Ok(mut caps) = ls.captures.lock() {
+                    *caps = qq_claim::store::load_captures(app.handle());
+                }
+                app.manage(ls);
+            }
+            qq_claim::scheduler::spawn(app.handle().clone());
+            #[cfg(desktop)]
+            setup_tray(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    let settings = qq_claim::store::load_settings(window.app_handle());
+                    if settings.close_to_tray {
+                        // 隐藏到托盘，后台继续定时领取
+                        let _ = window.hide();
+                        api.prevent_close();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -422,7 +504,26 @@ pub fn run() {
             check_for_updates,
             install_update,
             login,
-            register
+            register,
+            // 每日自动领钻石
+            qq_claim::login::qq_open_login_window,
+            qq_claim::login::qq_close_login_window,
+            qq_claim::login::qq_is_login_window_open,
+            qq_claim::login::qq_flush_capture,
+            qq_claim::commands::qq_list_accounts,
+            qq_claim::commands::qq_delete_account,
+            qq_claim::commands::qq_set_account_enabled,
+            qq_claim::commands::qq_update_account_params,
+            qq_claim::commands::qq_save_activity_template,
+            qq_claim::commands::qq_get_activity_config,
+            qq_claim::commands::qq_delete_activity_template,
+            qq_claim::commands::qq_apply_template_params,
+            qq_claim::commands::qq_check_validity,
+            qq_claim::commands::qq_claim_one,
+            qq_claim::commands::qq_claim_all,
+            qq_claim::commands::qq_list_records,
+            qq_claim::commands::qq_get_settings,
+            qq_claim::commands::qq_save_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
